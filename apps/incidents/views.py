@@ -1,8 +1,8 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework import status
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, authentication_classes
 from rest_framework.response import Response
 
 from .models import Incident, IncidentEvent
@@ -29,6 +29,7 @@ def _incident_payload(incident, include_events=False):
         "description": incident.description,
         "severity": incident.severity,
         "status": incident.status,
+        "owner": incident.owner,
         "first_seen": incident.first_seen.isoformat(),
         "last_seen": incident.last_seen.isoformat(),
         "resolved_at": incident.resolved_at.isoformat() if incident.resolved_at else None,
@@ -66,7 +67,9 @@ def incident_list(request):
         if severity not in valid_severities:
             return Response({"detail": "Invalid severity filter."}, status=status.HTTP_400_BAD_REQUEST)
         queryset = queryset.filter(severity=severity)
-    if incident_status:
+    if incident_status == "active":
+        queryset = queryset.exclude(status=Incident.Status.RESOLVED)
+    elif incident_status:
         if incident_status not in valid_statuses:
             return Response({"detail": "Invalid status filter."}, status=status.HTTP_400_BAD_REQUEST)
         queryset = queryset.filter(status=incident_status)
@@ -93,6 +96,7 @@ def incident_list(request):
 
 
 @api_view(["GET", "PATCH"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
 def incident_detail(request, incident_id):
     if request.method == "GET":
         incident = get_object_or_404(
@@ -101,12 +105,22 @@ def incident_detail(request, incident_id):
         )
         return Response(_incident_payload(incident, include_events=True))
 
+    if not request.user.is_authenticated:
+        return Response({"detail": "Use your personal operator token to update an incident."}, status=401)
+    actor = request.user.get_username()
+    take = request.data.get("take_ownership", False)
+    note = request.data.get("note", "")
+    if not isinstance(take, bool) or not isinstance(note, str) or len(note) > 2000:
+        return Response({"detail": "Invalid handoff. Notes are limited to 2000 characters."}, status=400)
+    note = note.strip()
     target_status = request.data.get("status")
+    if target_status is None and not (note or take):
+        return Response({"detail": "Provide a status, assignment or handoff note."}, status=400)
     allowed_statuses = {
         Incident.Status.ACKNOWLEDGED,
         Incident.Status.INVESTIGATING,
     }
-    if target_status not in allowed_statuses:
+    if target_status is not None and (not isinstance(target_status, str) or target_status not in allowed_statuses):
         return Response(
             {"detail": "Only acknowledged and investigating status changes are allowed from the dashboard."},
             status=status.HTTP_400_BAD_REQUEST,
@@ -124,13 +138,23 @@ def incident_detail(request, incident_id):
             )
 
         previous_status = incident.status
-        if previous_status != target_status:
+        if take and incident.owner != actor:
+            previous_owner = incident.owner
+            incident.owner = actor
+            incident.save(update_fields=["owner", "updated_at"])
+            IncidentEvent.objects.create(incident=incident, event_type=IncidentEvent.EventType.HANDOFF,
+                                         actor=actor, message=f"{actor} took ownership.",
+                                         payload={"previous_owner": previous_owner, "owner": actor})
+        if note:
+            IncidentEvent.objects.create(incident=incident, event_type=IncidentEvent.EventType.HANDOFF,
+                                         actor=actor, message=note)
+        if target_status is not None and previous_status != target_status:
             incident.status = target_status
             incident.save(update_fields=["status", "updated_at"])
             IncidentEvent.objects.create(
                 incident=incident,
                 event_type=IncidentEvent.EventType.STATUS_CHANGED,
-                actor="dashboard",
+                actor=actor,
                 message=f"Status changed from {previous_status} to {target_status}.",
                 payload={"from": previous_status, "to": target_status},
             )

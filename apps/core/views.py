@@ -3,7 +3,8 @@ import json
 from django.db.utils import OperationalError, ProgrammingError
 from django.http import JsonResponse
 
-from apps.collector.models import DockerMetric, JenkinsBuild, PrometheusAlert
+from apps.collector.models import DockerMetric, JenkinsBuild, PrometheusAlert, SourceHeartbeat
+from apps.incidents.services import telemetry_cutoff
 from apps.mcp.models import get_setting, set_setting
 
 
@@ -105,8 +106,20 @@ def _telemetry_payload(request):
     selected = _selected_metrics(request)
     _remember_watched(selected)
 
+    cutoff = telemetry_cutoff()
+    successes = dict(SourceHeartbeat.objects.values_list('source', 'last_success'))
+    freshness = {}
+    for source in ('docker', 'jenkins', 'prometheus_metrics', 'prometheus_alerts', 'alertmanager'):
+        stamp = successes.get(source)
+        freshness[source] = {
+            'last_success': stamp.isoformat() if stamp else None,
+            'status': ('fresh' if stamp >= cutoff else 'stale') if stamp else 'unknown',
+        }
+    fleet = DockerMetric.objects.all()
+    if 'docker' in successes:
+        fleet = fleet.filter(timestamp=successes['docker'])
     latest_containers = {}
-    for row in DockerMetric.objects.order_by('-id')[:500]:
+    for row in fleet.order_by('-id'):
         latest_containers.setdefault(row.container_name, row)
     containers = list(latest_containers.values())
     builds = list(JenkinsBuild.objects.order_by('-id')[:4])
@@ -121,14 +134,15 @@ def _telemetry_payload(request):
     metric_rows = []
     if selected:
         for name in selected:
-            row = PrometheusAlert.objects.filter(metric_name=name).order_by('-id').first()
+            row = PrometheusAlert.objects.filter(metric_name=name, updated_at__gte=cutoff).order_by('-updated_at', '-id').first()
             if row is not None:
                 metric_rows.append(row)
     else:
-        metric_rows = list(PrometheusAlert.objects.order_by('-id')[:4])
+        metric_rows = list(PrometheusAlert.objects.filter(updated_at__gte=cutoff).order_by('-updated_at', '-id')[:4])
 
     containers_list = [
-        [row.container_name, row.status, f'{row.cpu_percent or 0:.1f}%', f'{row.mem_usage_mb or 0:.1f} MB']
+        [row.container_name, row.status, f'{row.cpu_percent or 0:.1f}%', f'{row.mem_usage_mb or 0:.1f} MB',
+         (row.raw_stats or {}).get('health_status', 'unknown')]
         for row in containers
     ]
     builds_list = []
@@ -144,10 +158,12 @@ def _telemetry_payload(request):
 
     total = len(containers_list)
     running = sum(1 for row in containers if row.status == 'running')
+    running_ratio = f'{running / total:.1%}' if total and freshness['docker']['status'] == 'fresh' else '—'
     return {
+        'sources': freshness,
         'metrics': {
-            'system_health': f'{(running / total) * 100:.1f}%' if total else '0%',
-            'active_containers': str(running),
+            'system_health': running_ratio,
+            'active_containers': str(running) if freshness['docker']['status'] == 'fresh' else '—',
             'pipelines_today': str(JenkinsBuild.objects.count()),
             'telemetry_events': f'{total + len(builds_list)} active nodes',
         },

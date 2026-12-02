@@ -199,11 +199,11 @@ def build_incident_context(message, resource_scope=None, observed_at=None):
                         row.updated_at,
                     )
     elif resource and start <= end and source in ("prometheus", "alertmanager"):
-        rows = list(
-            PrometheusAlert.objects.filter(
-                metric_name=resource, updated_at__gte=start, updated_at__lte=end
-            ).order_by("-updated_at", "-id")[:2]
-        )
+        series = PrometheusAlert.objects.filter(metric_name=resource, updated_at__gte=start, updated_at__lte=end)
+        snapshot = resource_scope.get("snapshot") or {}
+        if snapshot.get("metric_type") in ("prometheus_alert", "alertmanager"):
+            series = series.filter(metric_type=snapshot["metric_type"], labels=snapshot.get("labels") or {})
+        rows = list(series.order_by("-updated_at", "-id")[:2])
         evidence["metric_window_anomalies"] = []
         for row in rows:
             entry = {

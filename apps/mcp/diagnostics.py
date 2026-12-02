@@ -641,6 +641,9 @@ def gather(decisions: dict, resource_scope=None) -> dict:
         PrometheusAlert.objects.filter(metric_name=scoped_resource)
         if scoped_source in ('prometheus', 'alertmanager') else PrometheusAlert.objects.none()
     )
+    snapshot = (resource_scope or {}).get('snapshot') or {}
+    if scoped_source in ('prometheus', 'alertmanager') and snapshot.get('metric_type') in ('prometheus_alert', 'alertmanager'):
+        alert_rows = alert_rows.filter(metric_type=snapshot['metric_type'], labels=snapshot.get('labels') or {})
     if decisions.get('need_container_events'):
         payload['container_telemetry'] = [
             {

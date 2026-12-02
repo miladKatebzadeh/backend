@@ -27,6 +27,7 @@ class Incident(models.Model):
     description = models.TextField(blank=True, default='')
     severity = models.CharField(max_length=12, choices=Severity.choices, default=Severity.MEDIUM)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
+    owner = models.CharField(max_length=150, blank=True, default='')
     first_seen = models.DateTimeField()
     last_seen = models.DateTimeField()
     resolved_at = models.DateTimeField(null=True, blank=True)
@@ -50,6 +51,7 @@ class Incident(models.Model):
 
 class IncidentEvent(models.Model):
     class EventType(models.TextChoices):
+        HANDOFF = 'handoff', 'Handoff'
         CREATED = 'created', 'Created'
         OCCURRENCE = 'occurrence', 'New occurrence'
         REOPENED = 'reopened', 'Reopened'

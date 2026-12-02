@@ -7,7 +7,9 @@ from .models import Incident, IncidentEvent
 
 class IncidentAPITests(TestCase):
     def setUp(self):
+        from django.contrib.auth import get_user_model
         self.client = APIClient()
+        self.client.force_authenticate(get_user_model().objects.create_user("oncall"))
         now = timezone.now()
         self.incident = Incident.objects.create(
             fingerprint="a" * 64,
@@ -86,3 +88,28 @@ class IncidentAPITests(TestCase):
             format="json",
         )
         self.assertEqual(response.status_code, 409)
+
+    def test_active_filter_precedes_limit(self):
+        from datetime import timedelta
+        for number in range(201):
+            Incident.objects.create(fingerprint=f"{number:064x}", source="docker", resource="other",
+                                    title="Recovered", status="resolved", first_seen=self.incident.first_seen,
+                                    last_seen=self.incident.last_seen + timedelta(seconds=number + 1))
+        data = self.client.get("/api/incidents/?status=active&limit=200").data
+        self.assertEqual(data["count"], 1)
+        self.assertEqual([item["id"] for item in data["results"]], [self.incident.id])
+
+    def test_handoff_uses_verified_identity(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.authtoken.models import Token
+        client = APIClient()
+        path = f"/api/incidents/{self.incident.id}/"
+        changes = {"take_ownership": True, "note": "Checking storage.", "status": "investigating", "actor": "other"}
+        self.assertEqual(client.patch(path, changes, format="json").status_code, 401)
+        token = Token.objects.create(user=get_user_model().objects.get(username="oncall"))
+        client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        response = client.patch(path, changes, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["owner"], "oncall")
+        self.assertEqual({event["actor"] for event in response.data["events"]}, {"oncall"})
+        self.assertIn("Checking storage.", [event["message"] for event in response.data["events"]])
