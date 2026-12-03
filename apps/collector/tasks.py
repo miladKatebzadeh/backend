@@ -4,7 +4,10 @@ import os
 from urllib.parse import quote
 
 import requests
+from django.db import transaction
 from django.utils import timezone
+
+from apps.collector.models import JenkinsCursor, SourceHeartbeat
 
 from apps.mcp.models import get_setting, set_setting
 from apps.mcp.jenkins_evidence import analyze_jenkins_console, select_jenkins_console
@@ -16,6 +19,10 @@ DEFAULT_WATCHED_METRICS = (
     'node_filesystem_avail_bytes',
     'node_network_receive_bytes_total',
 )
+
+
+def mark_collected(source, when=None):
+    SourceHeartbeat.objects.update_or_create(source=source, defaults={'last_success': when or timezone.now()})
 
 
 def classify_metric(query: str, value: float) -> tuple[str, str]:
@@ -136,6 +143,8 @@ class StandaloneCollectorDaemon:
             logger.error('Docker API returned an unexpected container list')
             return
 
+        samples = []
+        collected_at = timezone.now()
         for container in containers:
             container_id = str(container.get('Id') or '')
             names = container.get('Names') or []
@@ -199,29 +208,34 @@ class StandaloneCollectorDaemon:
                     'mem_usage_mb': mem_usage_mb,
                     'restart_count': restart_count,
                     'exit_code': exit_code,
+                    'health_status': (state.get('Health') or {}).get('Status', 'unknown'),
                     'state_error': str(state.get('Error') or '')[:240],
                     'finished_at': str(state.get('FinishedAt') or '')[:80],
                     'image': str((details.get('Config') or {}).get('Image') or container.get('Image') or '')[:200],
                 },
                 'container_logs': container_logs,
                 'restart_count': restart_count,
-                'timestamp': timezone.now(),
+                'timestamp': collected_at,
             }
-            current = DockerMetric.objects.filter(container_name=name).order_by('-id').first()
-            if current is None:
-                DockerMetric.objects.create(container_name=name, **payload)
-                continue
-            if current.status != status:
-                current.remediation_attempted = False
-                current.resolved = False
-                current.last_attempt_at = None
-            for field, value in payload.items():
-                setattr(current, field, value)
-            current.save()
+            samples.append((name, payload))
+
+        with transaction.atomic():
+            for name, payload in samples:
+                current = DockerMetric.objects.filter(container_name=name).order_by('-id').first()
+                if current is None:
+                    DockerMetric.objects.create(container_name=name, **payload)
+                    continue
+                if current.status != payload['status']:
+                    current.remediation_attempted = False
+                    current.resolved = False
+                    current.last_attempt_at = None
+                for field, value in payload.items():
+                    setattr(current, field, value)
+                current.save()
+            mark_collected('docker', collected_at)
 
     @classmethod
     def collect_jenkins_data(cls):
-        from apps.collector.models import JenkinsBuild
         jenkins_url = get_setting('jenkins_url', os.getenv('JENKINS_URL', 'http://127.0.0.1:8080')).rstrip('/')
         jenkins_user = get_setting('jenkins_user', os.getenv('JENKINS_USER', ''))
         jenkins_token = get_setting('jenkins_token', os.getenv('JENKINS_TOKEN', ''))
@@ -230,11 +244,14 @@ class StandaloneCollectorDaemon:
             url = f'{jenkins_url}/api/json?tree=jobs[name,lastBuild[number,result,duration,estimatedDuration]]'
             job_response = requests.get(url, auth=auth, timeout=5)
             job_response.raise_for_status()
-            jobs = job_response.json().get('jobs', [])
+            jobs = job_response.json()['jobs']
+            if not isinstance(jobs, list):
+                raise ValueError('Invalid Jenkins job list')
         except Exception as exc:
             logger.error('Jenkins collection failed: %s', exc)
             return
 
+        complete = True
         for job in jobs:
             last_build = job.get('lastBuild') or None
             if not last_build:
@@ -243,59 +260,115 @@ class StandaloneCollectorDaemon:
             build_number = last_build.get('number')
             if not job_name or build_number is None:
                 continue
-            result = last_build.get('result') or 'BUILDING'
-            duration = last_build.get('duration') or 0
-            estimated = last_build.get('estimatedDuration') or 0
-            console_output = ''
-            build_info = dict(last_build)
-            if result in ('FAILURE', 'UNSTABLE', 'ABORTED'):
-                try:
-                    log_url = f'{jenkins_url}/job/{quote(job_name)}/{build_number}/consoleText'
-                    log_response = requests.get(log_url, auth=auth, timeout=5)
-                    if log_response.status_code == 200:
-                        full_console = log_response.text
-                        build_info['failure_analysis'] = analyze_jenkins_console(full_console)
-                        console_output = select_jenkins_console(full_console)
-                    else:
-                        logger.warning(
-                            'Jenkins console unavailable for %s build %s (HTTP %s)',
-                            job_name, build_number, log_response.status_code,
-                        )
-                except Exception as exc:
-                    logger.warning(
-                        'Jenkins console read failed for %s build %s (%s)',
-                        job_name, build_number, exc.__class__.__name__,
+            try:
+                if not cls._catch_up_job(job_name, last_build, jenkins_url, auth):
+                    complete = False
+            except (requests.RequestException, ValueError) as exc:
+                logger.warning('Jenkins build history unavailable for %s: %s', job_name, exc)
+                complete = False
+        if complete:
+            mark_collected('jenkins')
+
+    @classmethod
+    def _catch_up_job(cls, job_name, latest, jenkins_url, auth):
+        from apps.collector.models import JenkinsBuild
+        from apps.incidents.services import sync_jenkins_build
+
+        newest = latest['number']
+        previous = JenkinsBuild.objects.filter(job_name=job_name).order_by('-build_number').first()
+        baseline = previous.build_number if previous else newest
+        if not previous or previous.result in ('', 'BUILDING'):
+            baseline -= 1
+        JenkinsCursor.objects.get_or_create(job_name=job_name, defaults={'last_completed': baseline})
+        for _ in range(50):
+            with transaction.atomic():
+                cursor = JenkinsCursor.objects.select_for_update().get(pk=job_name)
+                if cursor.last_completed > newest:
+                    return True
+                number = min(cursor.last_completed + 1, newest)
+                if number == newest:
+                    build = latest
+                else:
+                    response = requests.get(
+                        f'{jenkins_url}/job/{quote(job_name, safe="")}/{number}/api/json',
+                        params={'tree': 'number,result,duration,estimatedDuration'}, auth=auth, timeout=5,
                     )
-            payload = {
-                'result': result,
-                'duration_ms': duration,
-                'estimated_duration_ms': estimated,
-                'raw_build_info': build_info,
-                'console_output': console_output,
-                'updated_at': timezone.now(),
-            }
-            current = JenkinsBuild.objects.filter(job_name=job_name, build_number=build_number).first()
-            if current is None:
-                JenkinsBuild.objects.create(job_name=job_name, build_number=build_number, **payload)
-                continue
-            if (
-                result in ('FAILURE', 'UNSTABLE', 'ABORTED')
-                and current.result == result
-                and not console_output
-                and current.console_output
-            ):
-                # A transient Jenkins console fetch failure must not erase the
-                # previously captured evidence for this exact Build.
-                payload['console_output'] = current.console_output
-                existing = current.raw_build_info if isinstance(current.raw_build_info, dict) else {}
-                if isinstance(existing.get('failure_analysis'), dict):
-                    payload['raw_build_info']['failure_analysis'] = existing['failure_analysis']
-            if current.result != result:
-                current.remediation_attempted = False
-                current.last_attempt_at = None
-            for field, value in payload.items():
-                setattr(current, field, value)
-            current.save()
+                    if response.status_code == 404:
+                        cursor.last_completed = number
+                        cursor.save(update_fields=['last_completed'])
+                        continue
+                    response.raise_for_status()
+                    build = response.json()
+                    if build.get('number') != number:
+                        raise ValueError('Jenkins returned a different build number')
+                row = cls._store_build(job_name, build, jenkins_url, auth)
+                if row.result == 'BUILDING':
+                    return number == newest
+                sync_jenkins_build(row)
+                cursor.last_completed = number
+                cursor.save(update_fields=['last_completed'])
+                if number == newest:
+                    return True
+        return False
+
+    @staticmethod
+    def _store_build(job_name, last_build, jenkins_url, auth):
+        from apps.collector.models import JenkinsBuild
+
+        build_number = last_build['number']
+        result = last_build.get('result') or 'BUILDING'
+        duration = last_build.get('duration') or 0
+        estimated = last_build.get('estimatedDuration') or 0
+        console_output = ''
+        build_info = dict(last_build)
+        if result in ('FAILURE', 'UNSTABLE', 'ABORTED'):
+            try:
+                log_url = f'{jenkins_url}/job/{quote(job_name)}/{build_number}/consoleText'
+                log_response = requests.get(log_url, auth=auth, timeout=5)
+                if log_response.status_code == 200:
+                    full_console = log_response.text
+                    build_info['failure_analysis'] = analyze_jenkins_console(full_console)
+                    console_output = select_jenkins_console(full_console)
+                else:
+                    logger.warning(
+                        'Jenkins console unavailable for %s build %s (HTTP %s)',
+                        job_name, build_number, log_response.status_code,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    'Jenkins console read failed for %s build %s (%s)',
+                    job_name, build_number, exc.__class__.__name__,
+                )
+        payload = {
+            'result': result,
+            'duration_ms': duration,
+            'estimated_duration_ms': estimated,
+            'raw_build_info': build_info,
+            'console_output': console_output,
+            'updated_at': timezone.now(),
+        }
+        current = JenkinsBuild.objects.filter(job_name=job_name, build_number=build_number).first()
+        if current is None:
+            return JenkinsBuild.objects.create(job_name=job_name, build_number=build_number, **payload)
+        if (
+            result in ('FAILURE', 'UNSTABLE', 'ABORTED')
+            and current.result == result
+            and not console_output
+            and current.console_output
+        ):
+            # A transient Jenkins console fetch failure must not erase the
+            # previously captured evidence for this exact Build.
+            payload['console_output'] = current.console_output
+            existing = current.raw_build_info if isinstance(current.raw_build_info, dict) else {}
+            if isinstance(existing.get('failure_analysis'), dict):
+                payload['raw_build_info']['failure_analysis'] = existing['failure_analysis']
+        if current.result != result:
+            current.remediation_attempted = False
+            current.last_attempt_at = None
+        for field, value in payload.items():
+            setattr(current, field, value)
+        current.save()
+        return current
 
     @classmethod
     def collect_prometheus_data(cls):
@@ -330,12 +403,14 @@ class StandaloneCollectorDaemon:
             if len(queries) >= 50:
                 break
 
+        successful = True
         for query in queries:
             try:
                 metric_response = requests.get(f'{prom_url}/api/v1/query', params={'query': query}, timeout=5)
                 metric_response.raise_for_status()
-                results = metric_response.json().get('data', {}).get('result', [])
+                results = metric_response.json()['data']['result']
             except Exception:
+                successful = False
                 continue
             if not results:
                 continue
@@ -365,6 +440,9 @@ class StandaloneCollectorDaemon:
                 current.save()
                 PrometheusAlert.objects.filter(metric_name=query).exclude(pk=current.pk).delete()
 
+        if successful:
+            mark_collected('prometheus_metrics')
+
     @classmethod
     def _collect_firing_alerts(cls, prom_url):
         from apps.collector.models import PrometheusAlert
@@ -374,7 +452,7 @@ class StandaloneCollectorDaemon:
             try:
                 response = requests.get(f'{prom_url}/api/v1/alerts', timeout=5)
                 response.raise_for_status()
-                alerts = (response.json().get('data') or {}).get('alerts') or []
+                alerts = response.json()['data']['alerts']
                 if not isinstance(alerts, list):
                     raise ValueError('Prometheus returned an invalid alerts payload')
                 parsed_alerts = []
@@ -414,31 +492,44 @@ class StandaloneCollectorDaemon:
             except Exception as exc:
                 logger.error('Alertmanager collection failed: %s', exc)
 
-        kept_by_source = {source: set() for source in successful_sources}
-        for name, value, labels, alert_status, metric_type in found:
-            current = PrometheusAlert.objects.filter(metric_name=name, metric_type=metric_type).order_by('-id').first()
-            payload = {
-                'value': value,
-                'labels': labels,
-                'alert_status': alert_status,
-                'metric_type': metric_type,
-                'updated_at': timezone.now(),
-            }
-            if current is None:
-                current = PrometheusAlert.objects.create(metric_name=name, **payload)
-            else:
-                for field, field_value in payload.items():
-                    setattr(current, field, field_value)
-                current.save()
-            if metric_type in kept_by_source:
-                kept_by_source[metric_type].add(current.pk)
+        with transaction.atomic():
+            # Serialize per-provider snapshots across collector processes.
+            for source in sorted(successful_sources):
+                key = 'prometheus_alerts' if source == 'prometheus_alert' else source
+                SourceHeartbeat.objects.select_for_update().get_or_create(
+                    source=key, defaults={'last_success': timezone.now()})
+            kept_by_source = {source: set() for source in successful_sources}
+            known = {}
+            for row in PrometheusAlert.objects.filter(metric_type__in=successful_sources).order_by('id'):
+                key = (row.metric_type, row.metric_name, json.dumps(row.labels or {}, sort_keys=True))
+                known[key] = row
+            for name, value, labels, alert_status, metric_type in found:
+                key = (metric_type, name, json.dumps(labels, sort_keys=True))
+                current = known.get(key)
+                payload = {
+                    'value': value,
+                    'labels': labels,
+                    'alert_status': alert_status,
+                    'metric_type': metric_type,
+                    'updated_at': timezone.now(),
+                }
+                if current is None:
+                    current = PrometheusAlert.objects.create(metric_name=name, **payload)
+                    known[key] = current
+                else:
+                    for field, field_value in payload.items():
+                        setattr(current, field, field_value)
+                    current.save()
+                if metric_type in kept_by_source:
+                    kept_by_source[metric_type].add(current.pk)
 
-        # An alert is cleared only after its own provider successfully confirms
-        # that it is no longer active. Provider outages must not resolve alerts.
-        now = timezone.now()
-        for source, kept_ids in kept_by_source.items():
-            stale = PrometheusAlert.objects.filter(metric_type=source).exclude(pk__in=kept_ids)
-            stale.update(alert_status='NORMAL', updated_at=now)
+            # An alert is cleared only after its own provider successfully confirms
+            # that it is no longer active. Provider outages must not resolve alerts.
+            now = timezone.now()
+            for source, kept_ids in kept_by_source.items():
+                stale = PrometheusAlert.objects.filter(metric_type=source).exclude(pk__in=kept_ids)
+                stale.update(alert_status='NORMAL', updated_at=now)
+                mark_collected('prometheus_alerts' if source == 'prometheus_alert' else source, now)
 
     @classmethod
     def run_continuous_loop(cls):

@@ -1,3 +1,5 @@
+from corsheaders.defaults import default_headers
+
 import sys
 from pathlib import Path
 import os
@@ -25,6 +27,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'rest_framework.authtoken',
     'corsheaders',
     'apps.core',
     'apps.mcp',
@@ -78,6 +81,7 @@ USE_TZ = True
 STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_HEADERS = (*default_headers, "x-api-key")
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:3000').split(',') if origin.strip()]
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': ['config.permissions.OptionalAPIKey'],

@@ -45,3 +45,13 @@ class PrometheusAlert(models.Model):
 
     class Meta:
         db_table = 'prometheus_alerts'
+
+
+class SourceHeartbeat(models.Model):
+    source = models.CharField(max_length=32, primary_key=True)
+    last_success = models.DateTimeField()
+
+
+class JenkinsCursor(models.Model):
+    job_name = models.CharField(max_length=255, primary_key=True)
+    last_completed = models.IntegerField()

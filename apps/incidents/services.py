@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from datetime import timedelta
 
 from django.db import transaction
@@ -76,8 +77,10 @@ def record_incident(
         incident.metadata = {**(incident.metadata or {}), **metadata}
 
         if was_resolved:
+            incident.owner = ''
             incident.status = Incident.Status.OPEN
             incident.resolved_at = None
+            incident.metadata = metadata
             incident.occurrence_count += 1
             incident.last_occurrence_key = occurrence_key
             event_type = IncidentEvent.EventType.REOPENED
@@ -150,9 +153,16 @@ def _excerpt(value, limit=2000):
     return str(value or '')[-limit:]
 
 
-def _telemetry_cutoff():
+def alert_label_key(row):
+    if row.metric_type not in ('prometheus_alert', 'alertmanager'):
+        return ''
+    encoded = json.dumps(row.labels or {}, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def telemetry_cutoff():
     try:
-        interval = int(get_setting('scrape_interval', '15'))
+        interval = int(get_setting('scrape_interval', os.getenv('SCRAPE_INTERVAL', '15')))
     except (TypeError, ValueError):
         interval = 15
     interval = max(5, min(interval, 3600))
@@ -168,7 +178,7 @@ def sync_incidents_from_telemetry() -> dict:
     restart/OOM evidence raises it; 'dead' and OOM-killed are critical.
     """
     summary = {'active': 0, 'resolved': 0}
-    cutoff = _telemetry_cutoff()
+    cutoff = telemetry_cutoff()
 
     # Ignore old samples. A collector outage must not make stale data look
     # current or automatically resolve an incident.
@@ -181,6 +191,16 @@ def sync_incidents_from_telemetry() -> dict:
         resource = row.container_name
         condition = 'container_not_running'
         state = str(row.status or '').strip().lower()
+        health = (row.raw_stats or {}).get('health_status')
+        if state == 'running' and health == 'unhealthy':
+            record_incident(source=Incident.Source.DOCKER, resource=resource,
+                            condition='container_healthcheck', title=f'Healthcheck failed: {resource}',
+                            severity=Incident.Severity.HIGH, metadata={'health_status': health})
+            summary['active'] += 1
+        elif state == 'running' and health == 'healthy':
+            if resolve_incident(source=Incident.Source.DOCKER, resource=resource,
+                                condition='container_healthcheck', message='Docker healthcheck passed.'):
+                summary['resolved'] += 1
         if state == 'running':
             if resolve_incident(
                 source=Incident.Source.DOCKER,
@@ -224,50 +244,13 @@ def sync_incidents_from_telemetry() -> dict:
         ('-build_number', '-updated_at', '-id'),
     )
     for row in jenkins_rows:
-        resource = row.job_name
-        condition = 'job_failure'
-        result = str(row.result or '').strip().upper()
-        if result == 'SUCCESS':
-            if resolve_incident(
-                source=Incident.Source.JENKINS,
-                resource=resource,
-                condition=condition,
-                message=f'Jenkins job {resource} completed successfully.',
-                metadata={'build_number': row.build_number, 'build_result': result},
-            ):
-                summary['resolved'] += 1
-            continue
-        if result not in ('FAILURE', 'UNSTABLE', 'ABORTED'):
-            continue
-
-        severity = {
-            'FAILURE': Incident.Severity.HIGH,
-            'UNSTABLE': Incident.Severity.MEDIUM,
-            'ABORTED': Incident.Severity.LOW,
-        }[result]
-        record_incident(
-            source=Incident.Source.JENKINS,
-            resource=resource,
-            condition=condition,
-            title=f'Jenkins build {result.lower()}: {resource}',
-            description=f'Build #{row.build_number} finished with result {result}.',
-            severity=severity,
-            occurrence_key=str(row.build_number),
-            metadata={
-                'build_number': row.build_number,
-                'build_result': result,
-                'failure_analysis': (
-                    (row.raw_build_info or {}).get('failure_analysis')
-                    if isinstance(row.raw_build_info, dict) else None
-                ),
-                'console_excerpt': _excerpt(row.console_output),
-            },
-        )
-        summary['active'] += 1
+        outcome = sync_jenkins_build(row)
+        if outcome:
+            summary[outcome] += 1
 
     prometheus_rows = _latest_by(
         PrometheusAlert.objects.filter(updated_at__gte=cutoff),
-        lambda row: (row.metric_type, row.metric_name),
+        lambda row: (row.metric_type, row.metric_name, alert_label_key(row)),
         ('-updated_at', '-id'),
     )
     for row in prometheus_rows:
@@ -278,6 +261,9 @@ def sync_incidents_from_telemetry() -> dict:
         )
         resource = row.metric_name
         condition = f'{row.metric_type}:{row.metric_name}'
+        label_key = alert_label_key(row)
+        if label_key:
+            condition += f':{label_key}'
         alert_status = str(row.alert_status or 'NORMAL').strip().upper()
         if alert_status == 'NORMAL':
             if resolve_incident(
@@ -314,3 +300,46 @@ def sync_incidents_from_telemetry() -> dict:
         summary['active'] += 1
 
     return summary
+
+
+def sync_jenkins_build(row):
+    resource = row.job_name
+    condition = 'job_failure'
+    result = str(row.result or '').strip().upper()
+    if result == 'SUCCESS':
+        if resolve_incident(
+            source=Incident.Source.JENKINS,
+            resource=resource,
+            condition=condition,
+            message=f'Jenkins job {resource} completed successfully.',
+            metadata={'recovery_build_number': row.build_number, 'recovery_build_result': result},
+        ):
+            return 'resolved'
+        return None
+    if result not in ('FAILURE', 'UNSTABLE', 'ABORTED'):
+        return None
+
+    severity = {
+        'FAILURE': Incident.Severity.HIGH,
+        'UNSTABLE': Incident.Severity.MEDIUM,
+        'ABORTED': Incident.Severity.LOW,
+    }[result]
+    record_incident(
+        source=Incident.Source.JENKINS,
+        resource=resource,
+        condition=condition,
+        title=f'Jenkins build {result.lower()}: {resource}',
+        description=f'Build #{row.build_number} finished with result {result}.',
+        severity=severity,
+        occurrence_key=str(row.build_number),
+        metadata={
+            'build_number': row.build_number,
+            'build_result': result,
+            'failure_analysis': (
+                (row.raw_build_info or {}).get('failure_analysis')
+                if isinstance(row.raw_build_info, dict) else None
+            ),
+            'console_excerpt': _excerpt(row.console_output),
+        },
+    )
+    return 'active'
