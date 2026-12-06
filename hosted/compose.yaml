@@ -1,0 +1,38 @@
+services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      OPSHUB_DOMAIN: ${OPSHUB_DOMAIN:?set the public domain}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - proxy_config:/config
+    depends_on: [gateway, frontend]
+  gateway:
+    build:
+      context: ..
+      dockerfile: hosted/Dockerfile
+    restart: unless-stopped
+    environment:
+      OPSHUB_PUBLIC_ORIGIN: https://${OPSHUB_DOMAIN}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?set the OAuth client ID}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?set the OAuth client secret}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_PRICE_ID: ${STRIPE_PRICE_ID:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      OPSHUB_TRIAL_DAYS: ${OPSHUB_TRIAL_DAYS:-14}
+      OPSHUB_TRIAL_LIMIT: ${OPSHUB_TRIAL_LIMIT:-20}
+      OPSHUB_PAID_LIMIT: ${OPSHUB_PAID_LIMIT:-500}
+    volumes:
+      - accounts:/data
+  frontend:
+    build:
+      context: ${OPSHUB_FRONTEND_DIR:-../../Frontened}
+      dockerfile: Dockerfile.hosted
+    restart: unless-stopped
+volumes:
+  certificates:
+  proxy_config:
+  accounts:
