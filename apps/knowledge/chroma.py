@@ -14,6 +14,11 @@ _signature = None
 _down_until = 0.0
 
 
+def collection_name():
+    workspace = os.getenv('OPSHUB_WORKSPACE_ID')
+    return f'opshub_{workspace}' if workspace else 'devops_knowledge_base'
+
+
 def _heartbeat(host, port):
     for path in ('/api/v2/heartbeat', '/api/v1/heartbeat'):
         try:
@@ -39,7 +44,7 @@ def get_chroma_collection():
         embedding_name = get_setting('embedding_engine', embedding_name) or embedding_name
     except Exception:
         logger.exception('Could not read Chroma settings')
-    signature = (host, port, embedding_name)
+    signature = (host, port, embedding_name, collection_name())
     if _collection is not None and _signature == signature:
         return _collection
     if time.time() < _down_until and _signature == signature:
@@ -59,7 +64,7 @@ def get_chroma_collection():
             if sentence_transformer is not None:
                 embedding = sentence_transformer(model_name=embedding_name)
         client = chromadb.HttpClient(host=host, port=port)
-        _collection = client.get_or_create_collection(name='devops_knowledge_base', embedding_function=embedding)
+        _collection = client.get_or_create_collection(name=collection_name(), embedding_function=embedding)
         _signature = signature
         _down_until = 0
         return _collection
@@ -186,7 +191,7 @@ def rebuild_knowledge_index():
         import chromadb
         client = chromadb.HttpClient(host=host, port=port)
         try:
-            client.delete_collection('devops_knowledge_base')
+            client.delete_collection(collection_name())
         except Exception:
             logger.info('Chroma collection was not deleted before rebuild')
         reset_chroma_cache()

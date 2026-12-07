@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     'apps.collector.apps.CollectorConfig',
 ]
 MIDDLEWARE = [
+    'config.workspace.RuntimeBoundary',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
