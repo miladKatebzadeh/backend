@@ -4,6 +4,15 @@ import hmac
 import os
 
 PREFIX = 'enc:v1:'
+FERNET_PREFIX = 'enc:v2:'
+
+
+def credential_cipher():
+    key = os.getenv('OPSHUB_CREDENTIAL_KEY', '').strip()
+    if not key:
+        return None
+    from cryptography.fernet import Fernet
+    return Fernet(key.encode('ascii'))
 
 
 def _key() -> bytes:
@@ -23,6 +32,9 @@ def _stream(key: bytes, nonce: bytes, length: int) -> bytes:
 def encrypt_secret(value: str) -> str:
     if not value:
         return ''
+    cipher = credential_cipher()
+    if cipher is not None:
+        return FERNET_PREFIX + cipher.encrypt(value.encode()).decode('ascii')
     if value.startswith(PREFIX):
         return value
     raw = value.encode()
@@ -34,6 +46,12 @@ def encrypt_secret(value: str) -> str:
 
 
 def decrypt_secret(value: str) -> str:
+    if value and value.startswith(FERNET_PREFIX):
+        try:
+            cipher = credential_cipher()
+            return cipher.decrypt(value[len(FERNET_PREFIX):].encode('ascii')).decode() if cipher else ''
+        except Exception:
+            return ''
     if not value or not value.startswith(PREFIX):
         return value
     try:

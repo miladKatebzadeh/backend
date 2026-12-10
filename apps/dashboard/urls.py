@@ -1,7 +1,7 @@
 from django.urls import path
 from django.contrib.auth.views import LoginView, LogoutView
 
-from . import views, knowledge_views, ai_views, tool_views
+from . import views, knowledge_views, ai_views, tool_views, settings_views
 
 app_name = 'dashboard'
 urlpatterns = [
@@ -26,6 +26,9 @@ urlpatterns = [
     path('tools/<int:pk>/', tool_views.tool_detail, name='tool_detail'),
     path('tools/<int:pk>/edit/', tool_views.tool_form, name='tool_edit'),
     path('tools/<int:pk>/archive/', tool_views.tool_archive, name='tool_archive'),
+    path('settings/', settings_views.settings_page, name='settings'),
+    path('settings/probe/', settings_views.settings_probe, name='settings_probe'),
+    path('settings/disable-remediation/', settings_views.disable_remediation, name='disable_remediation'),
     path('login/', views.ui_enabled(LoginView.as_view(template_name='dashboard/login.html')), name='login'),
     path('logout/', views.ui_enabled(LogoutView.as_view()), name='logout'),
 ]

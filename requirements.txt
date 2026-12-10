@@ -13,3 +13,4 @@ langfuse>=3
 laya>=0.4
 PyYAML>=6.0
 whitenoise>=6.8,<7
+cryptography>=43,<50

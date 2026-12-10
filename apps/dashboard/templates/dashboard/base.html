@@ -23,7 +23,7 @@
       <a href="{% url 'dashboard:knowledge' %}" {% if 'knowledge' in request.path %}aria-current="page"{% endif %}>Knowledge base</a>
       {% if perms.dashboard.add_diagnosticjob %}<a href="{% url 'dashboard:ai_lab' %}" {% if '/ai/' in request.path %}aria-current="page"{% endif %}>AI Lab</a>{% endif %}
       {% if perms.mcp.view_mcptool %}<a href="{% url 'dashboard:tools' %}" {% if '/tools/' in request.path %}aria-current="page"{% endif %}>MCP tools</a>{% endif %}
-      <span class="muted">Settings: migration pending</span>
+      {% if perms.mcp.view_systemsetting %}<a href="{% url 'dashboard:settings' %}" {% if '/settings/' in request.path %}aria-current="page"{% endif %}>Settings</a>{% endif %}
     </nav>
     {% endif %}
     <main id="main">{% for message in messages %}<p class="notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</main>
