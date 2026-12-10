@@ -38,4 +38,4 @@ jobs:
           DB_NAME: /tmp/revive-ci.sqlite3
         run: |
           python manage.py check
-          python manage.py test apps.mcp.tests_source_evidence apps.mcp.tests_incident_context apps.mcp.tests_diagnostic_reporting apps.mcp.tests_trace_presentation apps.dashboard --noinput
+          python manage.py test apps.mcp.tests_source_evidence apps.mcp.tests_incident_context apps.mcp.tests_diagnostic_reporting apps.mcp.tests_trace_presentation apps.dashboard apps.incidents.test_api apps.knowledge.tests --noinput

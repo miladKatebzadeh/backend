@@ -190,7 +190,7 @@ def _postgres_candidates(query, limit=80):
 
     rows = (
         KnowledgeDocument.objects
-        .filter(archived_at__isnull=True)
+        .filter(archived_at__isnull=True, collection__archived_at__isnull=True)
         .filter(condition)
         .order_by("-updated_at")[:limit]
     )
@@ -272,6 +272,14 @@ def retrieve_runbooks(query, incident_family=None, limit=3):
     if collection is not None:
         chroma_candidates = _chroma_candidates(collection, query, incident_family, limit)
 
+    # SQL is authoritative: an archived/deleted document must not reappear
+    # through residual vectors when the vector service was unavailable.
+    if chroma_candidates:
+        ids = {item['document_id'] for item in chroma_candidates if item.get('document_id') is not None}
+        active_ids = set(KnowledgeDocument.objects.filter(
+            pk__in=ids, archived_at__isnull=True, collection__archived_at__isnull=True
+        ).values_list('pk', flat=True))
+        chroma_candidates = [item for item in chroma_candidates if item.get('document_id') in active_ids]
     postgres_candidates = _postgres_candidates(query)
     candidates = []
     seen = set()

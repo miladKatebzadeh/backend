@@ -20,10 +20,11 @@
     <nav class="navigation" aria-label="Main navigation">
       <a href="{% url 'dashboard:index' %}" {% if request.resolver_match.url_name == 'index' %}aria-current="page"{% endif %}>Live infrastructure</a>
       <a href="{% url 'dashboard:incidents' %}" {% if request.resolver_match.url_name == 'incidents' or request.resolver_match.url_name == 'incident_detail' %}aria-current="page"{% endif %}>Incidents</a>
-      <span class="muted">Knowledge, AI Lab and Settings: migration pending</span>
+      <a href="{% url 'dashboard:knowledge' %}" {% if 'knowledge' in request.path %}aria-current="page"{% endif %}>Knowledge base</a>
+      <span class="muted">AI Lab and Settings: migration pending</span>
     </nav>
     {% endif %}
-    <main id="main">{% block content %}{% endblock %}</main>
+    <main id="main">{% for message in messages %}<p class="notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</main>
   </div>
   <footer>OpsHub · Django operator console · Local runtime</footer>
 </body>

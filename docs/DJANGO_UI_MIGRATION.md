@@ -35,3 +35,9 @@ Phase 1: login/logout, staff-only access, shared responsive shell, read-only tel
 - Deployment validation, rollback rehearsal and retirement of Next.js only after acceptance.
 
 Do not merge or deploy before CI and manual verification. The new console does not fix legacy API authorization or sandbox vulnerabilities.
+
+## Phase 2 — incident handoff and knowledge base
+
+The UI now supports authenticated handoffs and changes to acknowledged/investigating only, using the same transactional domain operation as the REST API. Staff accounts need the specific Django permission `incidents.change_incident`. Knowledge writes use `knowledge.add_knowledgedocument` and `knowledge.change_knowledgedocument` for ingestion (deduplication can update existing content), change for editing, delete for archival, and add/change collection permissions. Superusers have these permissions; grant only required permissions to staff through Django groups. No manual resolve or collection deletion in the new UI. Text and hybrid search, collection selection, PDF/text/Markdown ingestion, edit and confirmed soft archive are available. SQL is authoritative; indexing failure is reported without discarding the saved runbook. The UI does not execute any AI remediation. Hosted integration remains pending.
+
+Run `python manage.py test apps.dashboard apps.incidents.test_api apps.knowledge.tests --noinput` before merge. Real Chroma, PDF parsing and browser verification are still required.

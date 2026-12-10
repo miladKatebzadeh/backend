@@ -2,6 +2,7 @@ from functools import wraps
 import os
 
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
@@ -9,7 +10,10 @@ from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_safe
+from django.views.decorators.http import require_safe, require_POST
+
+from apps.incidents.handoff import HandoffError, handoff_incident
+from .forms import HandoffForm
 
 from apps.incidents.models import Incident
 from .services import telemetry_snapshot
@@ -92,4 +96,30 @@ def incidents(request):
 def incident_detail(request, pk):
     incident = get_object_or_404(Incident, pk=pk)
     events = incident.events.order_by('-created_at', '-id')[:50]
-    return render(request, 'dashboard/incident_detail.html', {'incident': incident, 'events': events})
+    return render(request, 'dashboard/incident_detail.html', {'incident': incident, 'events': events, 'handoff_form': HandoffForm()})
+
+
+@operator_view
+@require_POST
+def incident_handoff(request, pk):
+    if not request.user.has_perm('incidents.change_incident'):
+        raise PermissionDenied
+    incident = get_object_or_404(Incident, pk=pk)
+    form = HandoffForm(request.POST)
+    status = 400
+    if form.is_valid():
+        try:
+            handoff_incident(pk, request.user.get_username(),
+                take=form.cleaned_data['take_ownership'], note=form.cleaned_data['note'],
+                target_status=form.cleaned_data['status'] or None)
+        except HandoffError as exc:
+            form.add_error(None, str(exc))
+            status = exc.status_code
+        else:
+            messages.success(request, 'Incident handoff saved.')
+            return redirect('dashboard:incident_detail', pk=pk)
+    incident.refresh_from_db()
+    return render(request, 'dashboard/incident_detail.html', {
+        'incident': incident, 'events': incident.events.order_by('-created_at', '-id')[:50],
+        'handoff_form': form,
+    }, status=status)
