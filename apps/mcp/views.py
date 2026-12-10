@@ -233,8 +233,8 @@ class MCPToolViewSet(viewsets.ModelViewSet):
     @decorators.action(detail=True, methods=['post'])
     def run(self, request, pk=None):
         tool = self.get_object()
-        if tool.archived_at or tool.status == 'archived':
-            return response.Response({'detail': 'Archived tools cannot run.'}, status=status.HTTP_400_BAD_REQUEST)
+        if tool.archived_at or tool.status != 'active':
+            return response.Response({'detail': 'Only active tools can run.'}, status=status.HTTP_400_BAD_REQUEST)
         target = str(request.data.get('target') or '')
         return response.Response(MCPSandboxExecutor.execute_tool_safe(tool.code, {'TARGET_RESOURCE': target}))
 

@@ -21,7 +21,9 @@
       <a href="{% url 'dashboard:index' %}" {% if request.resolver_match.url_name == 'index' %}aria-current="page"{% endif %}>Live infrastructure</a>
       <a href="{% url 'dashboard:incidents' %}" {% if request.resolver_match.url_name == 'incidents' or request.resolver_match.url_name == 'incident_detail' %}aria-current="page"{% endif %}>Incidents</a>
       <a href="{% url 'dashboard:knowledge' %}" {% if 'knowledge' in request.path %}aria-current="page"{% endif %}>Knowledge base</a>
-      <span class="muted">AI Lab and Settings: migration pending</span>
+      {% if perms.dashboard.add_diagnosticjob %}<a href="{% url 'dashboard:ai_lab' %}" {% if '/ai/' in request.path %}aria-current="page"{% endif %}>AI Lab</a>{% endif %}
+      {% if perms.mcp.view_mcptool %}<a href="{% url 'dashboard:tools' %}" {% if '/tools/' in request.path %}aria-current="page"{% endif %}>MCP tools</a>{% endif %}
+      <span class="muted">Settings: migration pending</span>
     </nav>
     {% endif %}
     <main id="main">{% for message in messages %}<p class="notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</main>

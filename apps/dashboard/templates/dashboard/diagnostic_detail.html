@@ -1,0 +1,17 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}Analysis {{ job.pk }} | OpsHub{% endblock %}
+{% block content %}
+<a href="{% url 'dashboard:ai_lab' %}">← AI Lab</a>
+<div class="heading"><div><p class="eyebrow">Analysis #{{ job.pk }}</p><h1>{{ job.result.title|default:"Diagnostic analysis" }}</h1>{% if job.incident %}<p><a href="{% url 'dashboard:incident_detail' job.incident.pk %}">{{ job.incident.title }}</a></p>{% endif %}</div><span class="pill">{{ job.get_status_display }}</span></div>
+<section class="panel"><h2>Question</h2><p class="preline">{{ job.question }}</p>{% if job.parent_id %}<a href="{% url 'dashboard:diagnostic_detail' job.parent_id %}">Previous analysis</a>{% endif %}</section>
+{% if job.status == 'queued' or job.status == 'running' %}
+<section class="panel" id="diagnostic-pending"><h2>{{ job.get_status_display }}</h2><p>Analysis is not finished. This page refreshes every 5 seconds while visible.</p><p class="muted">If a job stays queued, check the diagnostic worker. No automatic remediation will run from this request.</p><a href="">Refresh now</a></section>
+{% else %}
+<section class="panel"><h2>Summary</h2><p class="preline">{{ job.result.summary }}</p><p class="muted">{{ job.result.ai_note }}</p><p>Engine: {{ job.result.engine_status|default:"Unavailable" }} · Router: {{ job.result.router|default:"Unknown" }}</p>{% if job.result.trace_id %}<p>Langfuse trace ID: <code>{{ job.result.trace_id }}</code></p>{% endif %}</section>
+{% if job.result.root_cause %}<section class="panel"><h2>Root cause assessment</h2><p class="preline">{{ job.result.root_cause }}</p></section>{% endif %}
+{% if job.result.evidence %}<section class="panel"><h2>Evidence</h2><ul>{% for item in job.result.evidence %}<li class="preline">{{ item }}</li>{% endfor %}</ul></section>{% endif %}
+{% if job.result.recommended_steps %}<section class="panel"><h2>Recommended steps (not executed)</h2><ol>{% for item in job.result.recommended_steps %}<li class="preline">{{ item }}</li>{% endfor %}</ol></section>{% endif %}
+{% if job.result.verification_steps %}<section class="panel"><h2>Verification steps</h2><ol>{% for item in job.result.verification_steps %}<li class="preline">{{ item }}</li>{% endfor %}</ol></section>{% endif %}
+<section class="panel"><h2>Action policy</h2><p>No remediation tool was authorized by this console.</p>{% if job.status == 'complete' %}<a class="primary" href="{% url 'dashboard:ai_follow_up' job.pk %}">Ask a follow-up</a>{% endif %}</section>
+{% endif %}
+{% endblock %}

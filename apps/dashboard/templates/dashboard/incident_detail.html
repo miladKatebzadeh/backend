@@ -3,6 +3,7 @@
 {% block content %}
 <a href="{% url 'dashboard:incidents' %}">← All incidents</a>
 <div class="heading"><div><p class="eyebrow">Incident #{{ incident.pk }}</p><h1>{{ incident.title }}</h1><p class="muted">{{ incident.resource }}</p></div><span class="pill {{ incident.severity }}">{{ incident.get_severity_display }}</span></div>
+{% if perms.dashboard.add_diagnosticjob %}<p><a class="primary" href="{% url 'dashboard:incident_ai' incident.pk %}">Analyze with AI</a></p>{% endif %}
 <section class="panel"><h2>Overview</h2><dl class="details">
 <dt>Source</dt><dd>{{ incident.get_source_display }}</dd><dt>Status</dt><dd>{{ incident.get_status_display }}</dd><dt>Owner</dt><dd>{{ incident.owner|default:"Unassigned" }}</dd><dt>Occurrences</dt><dd>{{ incident.occurrence_count }}</dd><dt>First seen</dt><dd>{{ incident.first_seen|date:"Y-m-d H:i:s T" }}</dd><dt>Last seen</dt><dd>{{ incident.last_seen|date:"Y-m-d H:i:s T" }}</dd></dl>
 <h3>Description</h3><p class="preline">{{ incident.description|default:"No description recorded." }}</p></section>

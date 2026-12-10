@@ -38,3 +38,9 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
 })();
+
+(() => {
+  if (!document.getElementById('diagnostic-pending')) return;
+  const timer = setInterval(() => { if (!document.hidden) window.location.reload(); }, 5000);
+  window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
+})();
