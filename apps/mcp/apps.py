@@ -10,7 +10,7 @@ class McpConfig(AppConfig):
     name = 'apps.mcp'
 
     def ready(self):
-        if any(command in sys.argv for command in ('migrate', 'makemigrations', 'test', 'collect_telemetry')):
+        if any(command in sys.argv for command in ('migrate', 'makemigrations', 'test', 'collect_telemetry', 'collectstatic')):
             return
         if 'runserver' in sys.argv and os.environ.get('RUN_MAIN') != 'true':
             return

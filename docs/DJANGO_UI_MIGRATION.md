@@ -1,0 +1,37 @@
+# Django UI migration — phase 1
+
+This branch introduces a local, opt-in Django operator console without changing the existing REST API or hosted gateway. The existing Next.js dashboard remains available during migration. Do not delete or archive it yet.
+
+## Run locally
+
+1. Rotate all credentials previously committed to the public repository, especially the Django signing key. Generate a new key locally with `python -c "import secrets; print(secrets.token_urlsafe(48))"`; store it outside source control.
+2. Install dependencies with `python -m pip install -r requirements.txt`. Set the database and other runtime environment variables for your existing installation.
+3. Set `OPSHUB_DJANGO_UI_ENABLED=1`, `DJANGO_SECRET_KEY` to the new key, and `DJANGO_DEBUG=1` for local HTTP development only.
+4. Run `python manage.py migrate`, then `python manage.py createsuperuser` (or provision an active staff operator securely).
+5. Start `python manage.py runserver 127.0.0.1:8000`. Visit http://127.0.0.1:8000/ui/ and sign in.
+6. Run the existing collector separately in production using `python manage.py collect_telemetry`. Never start duplicate collectors for the same installation.
+
+The console is deliberately disabled by default and disabled on a workspace-bound runtime. For production use HTTPS, DEBUG=0, a private ingress, login rate limits and managed secrets. Secure session/CSRF cookies are enabled when the UI is enabled in production. Docker collects static files at build time; WhiteNoise serves them under Gunicorn. When using a reverse proxy, configure trusted proxy headers and allowed hosts appropriately. Existing Jenkins deployment is not migrated in this phase.
+
+## Verification
+
+```sh
+python manage.py check
+python manage.py test apps.dashboard --noinput
+python manage.py collectstatic --noinput
+```
+
+Phase 1: login/logout, staff-only access, shared responsive shell, read-only telemetry with 15-second non-overlapping refresh, source freshness, Docker and Jenkins tables, raw Prometheus samples, filtered/paginated incident list, incident details and event history. No browser API keys or Node build step.
+
+## Remaining migration gates
+
+- Incident handoff and operator roles; share domain services with the REST API.
+- Knowledge collection/document CRUD, upload and search.
+- AI chat and reports; explicitly separate remediation approval and isolated execution.
+- Settings and service probes; preserve secret masking and endpoint policies.
+- Feature/visual parity, accessibility and browser tests.
+- Hosted account/workspace UI, connector boundary and deployment topology.
+- Security hardening of the legacy REST API, credential rotation/removal from Git history and runtime configuration.
+- Deployment validation, rollback rehearsal and retirement of Next.js only after acceptance.
+
+Do not merge or deploy before CI and manual verification. The new console does not fix legacy API authorization or sandbox vulnerabilities.

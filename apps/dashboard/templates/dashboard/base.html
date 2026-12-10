@@ -1,0 +1,30 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}OpsHub{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'dashboard/opshub.css' %}">
+  <script defer src="{% static 'dashboard/opshub.js' %}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{% url 'dashboard:index' %}"><span class="mark" aria-hidden="true">O</span> OpsHub <small>AIOps platform</small></a>
+    {% if user.is_authenticated and user.is_staff %}
+    <div class="account"><span>{{ user.get_username }}</span><form method="post" action="{% url 'dashboard:logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form></div>
+    {% endif %}
+  </header>
+  <div class="shell">
+    {% if user.is_authenticated and user.is_staff %}
+    <nav class="navigation" aria-label="Main navigation">
+      <a href="{% url 'dashboard:index' %}" {% if request.resolver_match.url_name == 'index' %}aria-current="page"{% endif %}>Live infrastructure</a>
+      <a href="{% url 'dashboard:incidents' %}" {% if request.resolver_match.url_name == 'incidents' or request.resolver_match.url_name == 'incident_detail' %}aria-current="page"{% endif %}>Incidents</a>
+      <span class="muted">Knowledge, AI Lab and Settings: migration pending</span>
+    </nav>
+    {% endif %}
+    <main id="main">{% block content %}{% endblock %}</main>
+  </div>
+  <footer>OpsHub · Django operator console · Local runtime</footer>
+</body>
+</html>
