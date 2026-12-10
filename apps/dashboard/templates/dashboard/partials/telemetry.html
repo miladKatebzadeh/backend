@@ -1,0 +1,23 @@
+<div data-telemetry-content>
+  <div class="stats">
+    <div class="panel stat"><span>Running containers</span><strong>{{ snapshot.active|default_if_none:"—" }}</strong><small>Fresh Docker snapshot only</small></div>
+    <div class="panel stat"><span>Observed containers</span><strong>{{ snapshot.total|default_if_none:"—" }}</strong><small>Fresh Docker snapshot only</small></div>
+    <div class="panel stat"><span>Active incidents</span><strong>{{ snapshot.open_incidents }}</strong><a href="{% url 'dashboard:incidents' %}?status=active">View incidents</a></div>
+    <div class="panel stat"><span>Recorded builds</span><strong>{{ snapshot.build_count }}</strong><small>All stored Jenkins records</small></div>
+  </div>
+  <section class="panel"><h2>Source freshness</h2><div class="sources">
+    {% for source in snapshot.sources %}<div><strong>{{ source.label }}</strong><span class="pill {{ source.status }}">{{ source.status }}</span><small>{{ source.stamp|date:"Y-m-d H:i:s T"|default:"No successful collection recorded" }}</small></div>{% endfor %}
+  </div></section>
+  <div class="two-columns">
+    <section class="panel"><h2>Docker containers</h2><p class="muted">Last successful snapshot · up to 100 containers</p><div class="table-wrap"><table><thead><tr><th>Container</th><th>Status</th><th>CPU</th><th>Memory</th></tr></thead><tbody>
+    {% for row in snapshot.containers %}<tr><td>{{ row.container_name }}</td><td>{{ row.status|default:"Unknown" }}</td><td>{{ row.cpu_percent|floatformat:1 }}%</td><td>{{ row.mem_usage_mb|floatformat:1 }} MB</td></tr>{% empty %}<tr><td colspan="4">No successful Docker snapshot available.</td></tr>{% endfor %}
+    </tbody></table></div></section>
+    <section class="panel"><h2>Recent Jenkins builds</h2><div class="table-wrap"><table><thead><tr><th>Job</th><th>Build</th><th>Result</th><th>Observed</th></tr></thead><tbody>
+    {% for row in snapshot.builds %}<tr><td>{{ row.job_name }}</td><td>#{{ row.build_number }}</td><td>{{ row.result|default:"Unknown" }}</td><td>{{ row.updated_at|date:"Y-m-d H:i T"|default:"—" }}</td></tr>{% empty %}<tr><td colspan="4">No builds recorded.</td></tr>{% endfor %}
+    </tbody></table></div></section>
+  </div>
+  <section class="panel"><h2>Recent Prometheus samples</h2><p class="muted">Raw observed values; no assumed capacity or utilization.</p><div class="table-wrap"><table><thead><tr><th>Metric</th><th>Raw value</th><th>Observed</th></tr></thead><tbody>
+  {% for row in snapshot.metrics %}<tr><td>{{ row.metric_name }}</td><td>{{ row.value }}</td><td>{{ row.updated_at|date:"Y-m-d H:i:s T" }}</td></tr>{% empty %}<tr><td colspan="3">No fresh metric samples.</td></tr>{% endfor %}
+  </tbody></table></div></section>
+  <small class="muted">Rendered at {{ snapshot.generated_at|date:"Y-m-d H:i:s T" }}</small>
+</div>

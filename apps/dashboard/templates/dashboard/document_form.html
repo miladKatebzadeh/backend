@@ -1,0 +1,7 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}{{ heading }} | OpsHub{% endblock %}
+{% block content %}
+<a href="{% if document %}{% url 'dashboard:document_detail' document.pk %}{% else %}{% url 'dashboard:knowledge' %}{% endif %}">← Back</a>
+<div class="heading"><div><p class="eyebrow">Operational knowledge</p><h1>{{ heading }}</h1></div></div>
+<section class="panel"><form method="post" enctype="multipart/form-data" class="editor-form">{% csrf_token %}{{ form.as_p }}<button type="submit" class="primary">Save</button></form></section>
+{% endblock %}

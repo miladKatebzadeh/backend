@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     'rest_framework.authtoken',
     'corsheaders',
     'apps.core',
+    'apps.dashboard',
     'apps.mcp',
     'apps.knowledge',
     'apps.audit',
@@ -40,6 +41,7 @@ MIDDLEWARE = [
     'config.workspace.RuntimeBoundary',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -79,7 +81,19 @@ LANGUAGE_CODE = 'en-us'
 TIME_ZONE = 'UTC'
 USE_I18N = True
 USE_TZ = True
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Opt in only after rotating previously exposed deployment credentials.
+OPSHUB_DJANGO_UI_ENABLED = os.getenv('OPSHUB_DJANGO_UI_ENABLED', '0') == '1'
+if OPSHUB_DJANGO_UI_ENABLED and (len(SECRET_KEY) < 32 or SECRET_KEY == 'dev-only-change-me'):
+    raise RuntimeError('Set a strong, newly generated DJANGO_SECRET_KEY before enabling the UI.')
+if OPSHUB_DJANGO_UI_ENABLED and not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+LOGIN_URL = 'dashboard:login'
+LOGIN_REDIRECT_URL = 'dashboard:index'
+LOGOUT_REDIRECT_URL = 'dashboard:login'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOW_HEADERS = (*default_headers, "x-api-key")

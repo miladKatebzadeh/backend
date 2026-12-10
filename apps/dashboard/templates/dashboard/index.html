@@ -1,0 +1,7 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}Infrastructure | OpsHub{% endblock %}
+{% block content %}
+<div class="heading"><div><p class="eyebrow">Infrastructure intelligence</p><h1>Live infrastructure</h1><p class="muted">Collector observations, freshness and operational health.</p></div><button type="button" id="refresh-telemetry">Refresh</button></div>
+<p id="refresh-status" class="muted" role="status">Updates every 15 seconds while this tab is visible.</p>
+<div id="telemetry" data-refresh-url="{% url 'dashboard:telemetry' %}">{% include 'dashboard/partials/telemetry.html' %}</div>
+{% endblock %}

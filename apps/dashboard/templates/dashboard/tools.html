@@ -1,0 +1,6 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}MCP tools | OpsHub{% endblock %}
+{% block content %}
+<div class="heading"><div><p class="eyebrow">Tool governance</p><h1>MCP tools</h1><p class="muted">Review versions and prepare drafts. Activation and execution are disabled in the new console.</p></div>{% if perms.mcp.add_mcptool %}<a class="primary" href="{% url 'dashboard:tool_create' %}">New draft</a>{% endif %}</div>
+<section class="panel"><div class="table-wrap"><table><thead><tr><th>Tool</th><th>Description</th><th>Status</th><th>Updated</th></tr></thead><tbody>{% for tool in page %}<tr><td><a href="{% url 'dashboard:tool_detail' tool.pk %}">{{ tool.name }}</a></td><td>{{ tool.description|truncatechars:160 }}</td><td>{{ tool.get_status_display }}</td><td>{{ tool.updated_at|date:"Y-m-d H:i T" }}</td></tr>{% empty %}<tr><td colspan="4">No tools recorded.</td></tr>{% endfor %}</tbody></table></div><nav class="pagination">{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}<span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?page={{ page.next_page_number }}">Next</a>{% endif %}</nav></section>
+{% endblock %}

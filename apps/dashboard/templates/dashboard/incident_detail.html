@@ -1,0 +1,15 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}Incident {{ incident.pk }} | OpsHub{% endblock %}
+{% block content %}
+<a href="{% url 'dashboard:incidents' %}">← All incidents</a>
+<div class="heading"><div><p class="eyebrow">Incident #{{ incident.pk }}</p><h1>{{ incident.title }}</h1><p class="muted">{{ incident.resource }}</p></div><span class="pill {{ incident.severity }}">{{ incident.get_severity_display }}</span></div>
+{% if perms.dashboard.add_diagnosticjob %}<p><a class="primary" href="{% url 'dashboard:incident_ai' incident.pk %}">Analyze with AI</a></p>{% endif %}
+<section class="panel"><h2>Overview</h2><dl class="details">
+<dt>Source</dt><dd>{{ incident.get_source_display }}</dd><dt>Status</dt><dd>{{ incident.get_status_display }}</dd><dt>Owner</dt><dd>{{ incident.owner|default:"Unassigned" }}</dd><dt>Occurrences</dt><dd>{{ incident.occurrence_count }}</dd><dt>First seen</dt><dd>{{ incident.first_seen|date:"Y-m-d H:i:s T" }}</dd><dt>Last seen</dt><dd>{{ incident.last_seen|date:"Y-m-d H:i:s T" }}</dd></dl>
+<h3>Description</h3><p class="preline">{{ incident.description|default:"No description recorded." }}</p></section>
+{% if perms.incidents.change_incident and incident.status != 'resolved' %}
+<section class="panel"><h2>Operator handoff</h2><p class="muted">Changes are recorded with your signed-in identity. Resolution is determined by the monitoring system.</p>
+<form method="post" action="{% url 'dashboard:incident_handoff' incident.pk %}">{% csrf_token %}{{ handoff_form.as_p }}<button class="primary" type="submit">Save handoff</button></form></section>
+{% endif %}
+<section class="panel"><h2>Recent timeline</h2><ol class="timeline">{% for event in events %}<li><strong>{{ event.get_event_type_display }}</strong><small>{{ event.actor }} · {{ event.created_at|date:"Y-m-d H:i:s T" }}</small><p class="preline">{{ event.message }}</p></li>{% empty %}<li>No events recorded.</li>{% endfor %}</ol></section>
+{% endblock %}

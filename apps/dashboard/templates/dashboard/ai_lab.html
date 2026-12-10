@@ -1,0 +1,14 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}AI Lab | OpsHub{% endblock %}
+{% block content %}
+<div class="heading"><div><p class="eyebrow">Diagnostic intelligence</p><h1>AI Lab</h1><p class="muted">Evidence-based analysis. No tools will be executed from this console.</p></div><a href="{% url 'dashboard:ai_lab' %}">New analysis</a></div>
+<section class="panel">
+{% if incident %}<p>Incident: <a href="{% url 'dashboard:incident_detail' incident.pk %}">{{ incident.title }}</a> · {{ incident.resource }}</p>{% endif %}
+{% if parent %}<p>Follow-up to <a href="{% url 'dashboard:diagnostic_detail' parent.pk %}">analysis #{{ parent.pk }}</a></p>{% endif %}
+<form method="post" class="editor-form">{% csrf_token %}{{ form.as_p }}<button type="submit" class="primary">Queue analysis</button></form>
+<p class="muted">A separate diagnostic worker processes queued analyses. Results remain visible only to the requesting account.</p>
+</section>
+<section class="panel"><h2>Your recent analyses</h2><div class="table-wrap"><table><thead><tr><th>Question</th><th>Incident</th><th>Status</th><th>Created</th></tr></thead><tbody>
+{% for job in jobs %}<tr><td><a href="{% url 'dashboard:diagnostic_detail' job.pk %}">{{ job.question|truncatechars:120 }}</a></td><td>{{ job.incident.title|default:"General" }}</td><td>{{ job.get_status_display }}</td><td>{{ job.created_at|date:"Y-m-d H:i T" }}</td></tr>{% empty %}<tr><td colspan="4">No analyses yet.</td></tr>{% endfor %}
+</tbody></table></div><nav class="pagination">{% if jobs.has_previous %}<a href="?page={{ jobs.previous_page_number }}">Previous</a>{% endif %}<span>Page {{ jobs.number }} of {{ jobs.paginator.num_pages }}</span>{% if jobs.has_next %}<a href="?page={{ jobs.next_page_number }}">Next</a>{% endif %}</nav></section>
+{% endblock %}

@@ -10,6 +10,7 @@ COPY requirements.txt .
 RUN pip install  -r requirements.txt && gunicorn --version
 
 COPY . .
+RUN OPSHUB_DJANGO_UI_ENABLED=0 python manage.py collectstatic --noinput
 
 EXPOSE 3000
 

@@ -36,7 +36,7 @@ def get_setting(key, default=''):
         value = SystemSetting.objects.filter(key=key).values_list('value', flat=True).first()
     except Exception:
         return default
-    if value is None or value == '':
+    if value is None or (value == '' and key not in ('jenkins_user', 'docker_host', 'alertmanager_url')):
         return default
     if key in ('jenkins_token', 'langfuse_secret_key'):
         from apps.mcp.secrets import decrypt_secret

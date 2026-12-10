@@ -1,0 +1,8 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}{{ document.title }} | OpsHub{% endblock %}
+{% block content %}
+<a href="{% url 'dashboard:knowledge' %}">← Knowledge base</a>
+<div class="heading"><div><p class="eyebrow">{{ document.collection.name }}</p><h1>{{ document.title }}</h1><p class="muted">Updated {{ document.updated_at|date:"Y-m-d H:i T" }} · {{ document.metadata.source|default:"Knowledge base" }}</p></div>{% if perms.knowledge.change_knowledgedocument %}<a class="primary" href="{% url 'dashboard:document_edit' document.pk %}">Edit</a>{% endif %}</div>
+<section class="panel"><h2>Runbook content</h2><pre class="preline runbook">{{ document.content }}</pre></section>
+{% if perms.knowledge.delete_knowledgedocument %}<section class="panel"><h2>Archive runbook</h2><p class="muted">Archive removes the runbook from active results without permanently deleting SQL content.</p>{% if archive_error %}<p class="errorlist" role="alert">{{ archive_error }}</p>{% endif %}<form method="post" action="{% url 'dashboard:document_archive' document.pk %}">{% csrf_token %}<label><input type="checkbox" name="confirm" value="yes" required> Confirm archive</label> <button type="submit">Archive</button></form></section>{% endif %}
+{% endblock %}

@@ -1,11 +1,11 @@
-from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework import status
 from rest_framework.decorators import api_view, authentication_classes
 from rest_framework.response import Response
 
-from .models import Incident, IncidentEvent
+from .models import Incident
+from .handoff import HandoffError, handoff_incident
 
 
 def _event_payload(event):
@@ -108,55 +108,11 @@ def incident_detail(request, incident_id):
     if not request.user.is_authenticated:
         return Response({"detail": "Use your personal operator token to update an incident."}, status=401)
     actor = request.user.get_username()
-    take = request.data.get("take_ownership", False)
-    note = request.data.get("note", "")
-    if not isinstance(take, bool) or not isinstance(note, str) or len(note) > 2000:
-        return Response({"detail": "Invalid handoff. Notes are limited to 2000 characters."}, status=400)
-    note = note.strip()
-    target_status = request.data.get("status")
-    if target_status is None and not (note or take):
-        return Response({"detail": "Provide a status, assignment or handoff note."}, status=400)
-    allowed_statuses = {
-        Incident.Status.ACKNOWLEDGED,
-        Incident.Status.INVESTIGATING,
-    }
-    if target_status is not None and (not isinstance(target_status, str) or target_status not in allowed_statuses):
-        return Response(
-            {"detail": "Only acknowledged and investigating status changes are allowed from the dashboard."},
-            status=status.HTTP_400_BAD_REQUEST,
+    try:
+        incident = handoff_incident(
+            incident_id, actor, take=request.data.get("take_ownership", False),
+            note=request.data.get("note", ""), target_status=request.data.get("status"),
         )
-
-    with transaction.atomic():
-        incident = get_object_or_404(
-            Incident.objects.select_for_update(),
-            pk=incident_id,
-        )
-        if incident.status == Incident.Status.RESOLVED:
-            return Response(
-                {"detail": "A resolved incident cannot be changed from the dashboard."},
-                status=status.HTTP_409_CONFLICT,
-            )
-
-        previous_status = incident.status
-        if take and incident.owner != actor:
-            previous_owner = incident.owner
-            incident.owner = actor
-            incident.save(update_fields=["owner", "updated_at"])
-            IncidentEvent.objects.create(incident=incident, event_type=IncidentEvent.EventType.HANDOFF,
-                                         actor=actor, message=f"{actor} took ownership.",
-                                         payload={"previous_owner": previous_owner, "owner": actor})
-        if note:
-            IncidentEvent.objects.create(incident=incident, event_type=IncidentEvent.EventType.HANDOFF,
-                                         actor=actor, message=note)
-        if target_status is not None and previous_status != target_status:
-            incident.status = target_status
-            incident.save(update_fields=["status", "updated_at"])
-            IncidentEvent.objects.create(
-                incident=incident,
-                event_type=IncidentEvent.EventType.STATUS_CHANGED,
-                actor=actor,
-                message=f"Status changed from {previous_status} to {target_status}.",
-                payload={"from": previous_status, "to": target_status},
-            )
-
+    except HandoffError as exc:
+        return Response({"detail": str(exc)}, status=exc.status_code)
     return Response(_incident_payload(incident, include_events=True))
